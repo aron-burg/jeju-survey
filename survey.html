@@ -115,6 +115,9 @@
     ['게임의 제한 시간은 어땠나요?', ['많이 부족', '조금 부족', '적당', '조금 여유로움', '많이 여유로움']],
   ];
   const OPTIONAL = [0];   // 고르지 않아도 넘어갈 수 있는 문항 (1번)
+  // 답을 보낼 구글 폼. ENTRY 는 1~8번 문항의 폼 안 번호 (폼에서 문항이나 보기를 고치면 여기 QS 도 똑같이 고쳐야 응답이 저장됨)
+  const FORM = 'https://docs.google.com/forms/d/e/1FAIpQLScyS5AIUb3Y3eZN4s3sAX1USrCGtiB7cBfEAro5G8EwVFhSUQ/formResponse';
+  const ENTRY = [307678624, 81634391, 1062463457, 1067246082, 848015016, 108022419, 1112998222, 12981991];
   const SKY = ['#a9def0', '#a9def0', '#9fd8ee', '#9fd8ee', '#b5dbe6', '#d3d9cf', '#f0cfa6', '#f9bd87', '#f5a06f', '#f5a06f'];
   const N = QS.length, DONE = N + 1, $ = id => document.getElementById(id);
   let step = 0, ans = Array(N).fill(-1);   // step 0: 시작, 1~8: 문항, 9: 감사 화면
@@ -128,7 +131,7 @@
     QS[i][1].map((o, k) => `<label><input type="radio" name="q${i}" value="${k}"${ans[i] === k ? ' checked' : ''}>${o}</label>`).join('') + '</fieldset>';
   const thanks = () => `<h1 tabindex="-1">폭싹 속았수다!</h1>
     <p>“정말 수고하셨습니다”라는 뜻의 제주말이에요. 끝까지 답해 주셔서 감사합니다.</p>
-    <p class="note">답은 인터넷으로 전송되지 않았어요. <b>이 화면을 설문을 부탁한 사람에게 보여 주거나</b>, 답을 복사해서 보내 주세요.</p>
+    <p class="note">고른 답을 보냈어요. 이제 화면을 닫아도 괜찮아요.</p>
     <details open><summary>내가 고른 답</summary><dl>${QS.map(([q, o], i) => `<dt>${i + 1}. ${q}</dt><dd>${picked(i)}</dd>`).join('')}</dl></details>`;
 
   function render() {
@@ -144,25 +147,35 @@
     $('sun').style.transform = step === 0 ? 'translate(155px, 38px)' : done ? 'translate(322px, 72px)'
       : `translate(${50 + 380 * t}px, ${112 - Math.sin(Math.PI * (0.12 + 0.8 * t)) * 56}px)`;
     $('hint').textContent = '';
-    $('back').hidden = step === 0;
-    $('back').textContent = done ? '새로 시작' : '이전';
-    $('next').textContent = step === 0 ? '시작하기' : done ? '내 답 복사하기' : step === N ? '제출하기' : '다음';
+    $('back').hidden = step === 0 || done;
+    $('next').textContent = step === 0 ? '시작하기' : done ? '새로 시작하기' : step === N ? '제출하기' : '다음';
     scrollTo(0, 0);
   }
   function go(s) { step = s; render(); document.querySelector('main h1').focus({ preventScroll: true }); }
 
   $('main').addEventListener('change', e => { ans[step - 1] = +e.target.value; $('hint').textContent = ''; });
-  $('back').onclick = () => {
-    if (step === DONE) { ans.fill(-1); go(0); } else go(step - 1);
-  };
+  // 구글 폼은 다른 사이트에 결과를 알려 주지 않아서, 인터넷 연결이 끊긴 경우만 실패로 알 수 있음
+  function send() {
+    const body = new URLSearchParams({ fvv: 1, pageHistory: 0 });
+    ans.forEach((a, i) => { if (a >= 0) body.append('entry.' + ENTRY[i], QS[i][1][a]); });
+    return fetch(FORM, { method: 'POST', mode: 'no-cors', body });
+  }
+  let sending = false;
+  $('back').onclick = () => { if (!sending) go(step - 1); };
   $('next').onclick = async () => {
-    if (step === DONE) {
-      const text = QS.map(([q, o], i) => `${i + 1}. ${q} → ${picked(i)}`).join('\n');
-      try { await navigator.clipboard.writeText(text); $('hint').textContent = '복사했어요. 메시지에 붙여넣어 보내 주세요.'; }
-      catch { $('hint').textContent = '복사하지 못했어요. 화면을 캡처해 주세요.'; }
-      return;
-    }
+    if (sending) return;
+    if (step === DONE) { ans.fill(-1); go(0); return; }
     if (step > 0 && ans[step - 1] < 0 && !OPTIONAL.includes(step - 1)) { $('hint').textContent = '하나를 골라 주세요.'; return; }
+    if (step === N) {
+      sending = true; $('next').textContent = '보내는 중…';
+      const picks = document.querySelector('fieldset'); picks.disabled = true;
+      try { await send(); }
+      catch {
+        picks.disabled = false; $('next').textContent = '다시 제출하기';
+        $('hint').textContent = '보내지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요.';
+        return;
+      } finally { sending = false; }
+    }
     go(step + 1);
   };
   render();
